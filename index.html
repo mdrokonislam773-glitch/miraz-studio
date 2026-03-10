@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Miraz Studio Ultimate</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.4.10/hls.min.js"></script>
+    <style>
+        :root { --bg: #000; --primary: #00d2ff; }
+        body { background: var(--bg); color: white; margin: 0; font-family: sans-serif; overflow: hidden; position: fixed; width: 100%; height: 100%; }
+
+        .video-container { position: relative; width: 100vw; height: 100vh; background: #000; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+        #videoBox { width: 100%; height: 100%; transition: all 0.3s ease; display: flex; align-items: center; justify-content: center; }
+        video, iframe { width: 100%; height: 100%; border: none; background: #000; }
+
+        /* সেটিংস বাটন */
+        .settings-btn { position: absolute; top: 15px; right: 15px; font-size: 35px; cursor: pointer; z-index: 9999; background: rgba(0,0,0,0.6); padding: 10px; border-radius: 50%; line-height: 1; }
+
+        /* কন্ট্রোল প্যানেল - স্লাইডিং সিস্টেম */
+        .panel { position: fixed; top: 0; right: 0; width: 85%; max-width: 320px; height: 100%; background: rgba(10, 10, 10, 0.98); z-index: 10000; padding: 20px; border-left: 3px solid var(--primary); overflow-y: auto; box-sizing: border-box; transition: transform 0.3s ease-in-out; }
+        .panel.hidden { transform: translateX(100%); }
+
+        .section { background: #1a1a1a; padding: 12px; border-radius: 8px; margin-bottom: 15px; border: 1px solid #333; }
+        label { display: block; margin-top: 8px; font-size: 11px; color: var(--primary); font-weight: bold; text-transform: uppercase; }
+        input, button, select, textarea { width: 100%; padding: 12px; margin-top: 8px; border-radius: 5px; border: none; box-sizing: border-box; background: #252525; color: white; }
+        button { background: var(--primary); color: black; font-weight: bold; cursor: pointer; }
+
+        #userLogo { position: absolute; top: 20px; left: 20px; width: 80px; z-index: 100; touch-action: none; }
+        @keyframes autoZoom { 0%, 100% { transform: scale(1.05); } 50% { transform: scale(1.15); } }
+        .auto-zoom-active { animation: autoZoom 12s infinite ease-in-out; }
+        #stealthOverlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 5; mix-blend-mode: overlay; opacity: 0.15; background: linear-gradient(45deg, #00f, #f00); }
+    </style>
+</head>
+<body>
+
+    <div class="video-container">
+        <div id="stealthOverlay"></div>
+        <div id="userLogo" style="position: absolute;"><img id="logoImg" src="https://via.placeholder.com/100?text=LOGO" width="80"></div>
+        <div class="settings-btn" id="gearBtn">⚙️</div>
+        
+        <div id="videoBox">
+            <video id="hlsPlayer" playsinline autoplay muted crossorigin="anonymous"></video>
+            <div id="embedContainer" style="display:none; width: 100%; height: 100%;"></div>
+        </div>
+    </div>
+
+    <div class="panel" id="sidePanel">
+        <button id="closeBtn" style="background:#ff0055; color:white;">✖ প্যানেল লুকান</button>
+        
+        <div class="section">
+            <label>Stream Link (YT/FB/M3U8)</label>
+            <input type="text" id="linkInput" placeholder="লিঙ্ক পেস্ট করুন...">
+            <button id="playBtn">▶️ লাইভ চালু করুন</button>
+        </div>
+
+        <div class="section">
+            <label>AI Voice (যা লিখবেন তা বলবে)</label>
+            <textarea id="aiText" rows="2" placeholder="কথা লিখুন..."></textarea>
+            <button id="speakBtn" style="background:#f1c40f; color:black;">🗣️ কথা বলান</button>
+        </div>
+
+        <div class="section">
+            <label>External Audio Link</label>
+            <input type="text" id="audioUrlInput" placeholder="অডিও লিঙ্ক (MP3/Radio)...">
+            <button id="playAudioBtn" style="background:#2ecc71;">🎵 অডিও যুক্ত করুন</button>
+            <button id="micBtn" style="margin-top:5px;">🎙️ MIC: OFF</button>
+        </div>
+
+        <div class="section">
+            <label>Protection & Voice</label>
+            <button id="zoomBtn" style="background:#ff0055; color:white;">Auto Zoom: OFF</button>
+            <label>Voice Pitch (ভারী)</label>
+            <input type="range" id="pitchS" min="0.7" max="1.0" step="0.01" value="0.9">
+            <label>Manual Zoom</label>
+            <input type="range" id="zoomManual" min="1.0" max="2.0" step="0.05" value="1.0">
+        </div>
+
+        <label>Logo Upload:</label>
+        <input type="file" accept="image/*" id="logoLoader">
+    </div>
+
+    <audio id="extAudio" crossorigin="anonymous"></audio>
+
+<script>
+    const panel = document.getElementById('sidePanel');
+    const gearBtn = document.getElementById('gearBtn');
+    const closeBtn = document.getElementById('closeBtn');
+    const video = document.getElementById('hlsPlayer');
+    const embed = document.getElementById('embedContainer');
+    const videoBox = document.getElementById('videoBox');
+    const extAudio = document.getElementById('extAudio');
+    let hls = new Hls();
+    let micStream;
+
+    // প্যানেল ওপেন/ক্লোজ (Fix for App)
+    gearBtn.addEventListener('click', () => { panel.classList.remove('hidden'); });
+    closeBtn.addEventListener('click', () => { panel.classList.add('hidden'); });
+
+    // AI Voice
+    document.getElementById('speakBtn').onclick = function() {
+        const text = document.getElementById('aiText').value;
+        if (!text) return;
+        const msg = new SpeechSynthesisUtterance(text);
+        msg.lang = 'bn-BD';
+        window.speechSynthesis.speak(msg);
+    };
+
+    // External Audio
+    document.getElementById('playAudioBtn').onclick = function() {
+        const aUrl = document.getElementById('audioUrlInput').value;
+        if (aUrl) { extAudio.src = aUrl; extAudio.play(); }
+    };
+
+    // Mic System
+    document.getElementById('micBtn').onclick = async function() {
+        if (!micStream) {
+            micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            this.innerText = "🎙️ MIC: ON"; this.style.background = "#ff0055";
+        } else {
+            micStream.getTracks().forEach(t => t.stop()); micStream = null;
+            this.innerText = "🎙️ MIC: OFF"; this.style.background = "#2ecc71";
+        }
+    };
+
+    // Auto Zoom
+    document.getElementById('zoomBtn').onclick = function() {
+        const active = videoBox.classList.toggle('auto-zoom-active');
+        this.innerText = active ? "Auto Zoom: ON" : "Auto Zoom: OFF";
+        this.style.background = active ? "#2ecc71" : "#ff0055";
+    };
+
+    // Live Start
+    document.getElementById('playBtn').onclick = function() {
+        const url = document.getElementById('linkInput').value.trim();
+        video.style.display = 'none'; embed.style.display = 'none'; embed.innerHTML = '';
+        
+        if(url.includes("youtube.com") || url.includes("youtu.be")) {
+            let vid = url.includes("v=") ? url.split("v=")[1].split("&")[0] : url.split("/").pop();
+            embed.style.display = 'block';
+            embed.innerHTML = `<iframe src="https://www.youtube.com/embed/${vid}?autoplay=1&mute=0&controls=0" allow="autoplay; encrypted-media"></iframe>`;
+        } else if(url.includes("facebook.com")) {
+            embed.style.display = 'block';
+            embed.innerHTML = `<iframe src="https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(url)}&autoplay=1" allow="autoplay"></iframe>`;
+        } else {
+            video.style.display = 'block';
+            if(Hls.isSupported()) {
+                hls.destroy(); hls = new Hls();
+                hls.loadSource(url); hls.attachMedia(video);
+                hls.on(Hls.Events.MANIFEST_PARSED, () => video.play());
+            }
+        }
+        panel.classList.add('hidden');
+    };
+
+    // Logo Dragging
+    const logo = document.getElementById('userLogo');
+    let d=false, x, y;
+    logo.ontouchstart = (e) => { d=true; x=e.touches[0].clientX-logo.offsetLeft; y=e.touches[0].clientY-logo.offsetTop; };
+    document.ontouchmove = (e) => { if(d) { logo.style.left=(e.touches[0].clientX-x)+'px'; logo.style.top=(e.touches[0].clientY-y)+'px'; }};
+    document.ontouchend = () => d=false;
+
+    // Logo Upload
+    document.getElementById('logoLoader').onchange = (e) => {
+        document.getElementById('logoImg').src = URL.createObjectURL(e.target.files[0]);
+    };
+
+    // Apply Settings
+    document.getElementById('pitchS').oninput = function() { video.playbackRate = this.value; video.preservesPitch = false; };
+    document.getElementById('zoomManual').oninput = function() { if(!videoBox.classList.contains('auto-zoom-active')) videoBox.style.transform = `scale(${this.value})`; };
+</script>
+</body>
+</html>
